@@ -3,28 +3,29 @@ name: Update Repo
 on:
   schedule:
     - cron: "0 0 * * *"
+  push:
+    branches: [main]
+    paths: [apps.toml, update.py]
   workflow_dispatch:
 
 jobs:
   update:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v4
 
-      - name: Update apps
-        id: update
-        run: |
-          if uv run update.py; then
-            echo "updated=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "updated=false" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Build apps.json
+        run: uv run update.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Commit changes
-        if: steps.update.outputs.updated == 'true'
         run: |
+          git diff --quiet apps.json && exit 0
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add apps.json

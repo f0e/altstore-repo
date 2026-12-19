@@ -1,0 +1,45 @@
+# Source config. update.py turns this into apps.json.
+#
+# [source] and each [[apps]] table are copied into apps.json as-is, so any
+# AltStore source field works here. Only these keys are handled by the script:
+#   repo      GitHub repo whose releases are published
+#   releases  how many recent releases to list (default 5)
+#   builds    IPAs to pick from each release, in order (first = default install)
+#     asset   regex matched against the full asset filename
+#     label   optional, appended to the version, e.g. "1.2.2 (iOS 16)"
+
+[source]
+name = "f0e's AltStore Repo"
+website = "https://github.com/f0e/altstore-repo"
+iconURL = "https://avatars.githubusercontent.com/u/7321764"
+tintColor = "#6156e2"
+
+[[apps]]
+name = "YTKACE"
+repo = "itzzace/ytkace"
+bundleIdentifier = "com.google.ios.youtube"
+developerName = "itzzace"
+subtitle = "Open-source YouTube enhancer and downloader"
+localizedDescription = """\
+YTKACE is a free, open-source YouTube enhancer and downloader for iOS with SponsorBlock, \
+background playback, player controls, and interface customization including liquid glass.
+
+The default build needs iOS 17 or later. iOS 16 builds are listed under previous versions.
+
+Source code: https://github.com/itzzace/ytkace"""
+iconURL = "https://raw.githubusercontent.com/itzzace/ytkace/main/SafariExtension/Resources/images/icon-512.png"
+tintColor = "#e02d2d"
+category = "entertainment"
+screenshotURLs = [
+  "https://raw.githubusercontent.com/itzzace/ytkace/main/screenshots/framed/video-player.png",
+  "https://raw.githubusercontent.com/itzzace/ytkace/main/screenshots/framed/glass-home.png",
+  "https://raw.githubusercontent.com/itzzace/ytkace/main/screenshots/framed/video-download-menu.png",
+  "https://raw.githubusercontent.com/itzzace/ytkace/main/screenshots/framed/settings.png",
+]
+
+[[apps.builds]]
+asset = 'YTKACE_.+_YouTube_[\d.]+\.ipa'
+
+[[apps.builds]]
+asset = 'YTKACE_.+_YouTube_iOS16_[\d.]+\.ipa'
+label = "iOS 16"

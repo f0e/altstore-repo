@@ -1,124 +1,84 @@
 #!/usr/bin/env python3
 # /// script
+# requires-python = ">=3.11"
 # dependencies = ["httpx"]
 # ///
+"""Build apps.json from apps.toml and the latest GitHub releases.
+
+The output is fully regenerated on each run; the workflow commits it only if
+it changed. Any error exits non-zero so a broken run fails loudly.
+"""
 
 import json
-import sys
+import os
+import re
+import tomllib
 from pathlib import Path
-from dataclasses import dataclass
+
 import httpx
 
+ROOT = Path(__file__).parent
+SCRIPT_KEYS = {"repo", "releases", "builds"}
 
-@dataclass
-class AppConfig:
-    name: str
-    repo: str
-    ipa_pattern: str
-
-
-@dataclass
-class Release:
-    version: str
-    url: str
-    size: int
-    date: str
-    description: str
+client = httpx.Client(
+    base_url="https://api.github.com",
+    headers={"Accept": "application/vnd.github+json"}
+    | ({"Authorization": f"Bearer {t}"} if (t := os.environ.get("GITHUB_TOKEN")) else {}),
+    timeout=30,
+)
 
 
-def fetch_release(repo: str, ipa_pattern: str) -> Release | None:
-    url = f"https://api.github.com/repos/{repo}/releases/latest"
+def fetch_versions(app: dict) -> list[dict]:
+    resp = client.get(f"/repos/{app['repo']}/releases", params={"per_page": 30})
+    resp.raise_for_status()
+    releases = [r for r in resp.json() if not r["draft"] and not r["prerelease"]]
 
-    try:
-        response = httpx.get(
-            url, headers={"Accept": "application/vnd.github+json"}, timeout=10
-        )
-        response.raise_for_status()
-        data = response.json()
-    except (httpx.HTTPError, json.JSONDecodeError) as e:
-        print(f"Failed to fetch {repo}: {e}", file=sys.stderr)
-        return None
+    versions = []
+    for release in releases[: app.get("releases", 5)]:
+        for build in app["builds"]:
+            asset = next(
+                (a for a in release["assets"] if re.fullmatch(build["asset"], a["name"])),
+                None,
+            )
+            if not asset:
+                continue
+            version = release["tag_name"].removeprefix("v")
+            if label := build.get("label"):
+                version += f" ({label})"
+            versions.append(
+                {
+                    "version": version,
+                    "date": release["published_at"],
+                    "localizedDescription": release["body"] or "",
+                    "downloadURL": asset["browser_download_url"],
+                    "size": asset["size"],
+                }
+            )
 
-    asset = next(
-        (
-            a
-            for a in data.get("assets", [])
-            if (ipa_pattern == ".ipa" and a["name"].endswith(".ipa"))
-            or a["name"] == ipa_pattern
-        ),
-        None,
-    )
-
-    if not asset:
-        print(f"No IPA matching '{ipa_pattern}' in {repo}", file=sys.stderr)
-        return None
-
-    return Release(
-        version=data["tag_name"].lstrip("v"),
-        url=asset["browser_download_url"],
-        size=asset["size"],
-        date=data["published_at"],
-        description=data.get("body", ""),
-    )
+    if not versions:
+        raise SystemExit(f"{app['name']}: no release assets matched in {app['repo']}")
+    return versions
 
 
-def load_apps_json(path: Path = Path("apps.json")) -> dict:
-    return json.loads(path.read_text())
-
-
-def save_apps_json(data: dict, path: Path = Path("apps.json")):
-    path.write_text(json.dumps(data, indent=2) + "\n")
-
-
-def update_app(data: dict, config: AppConfig, release: Release) -> tuple[dict, bool]:
-    app = next((a for a in data["apps"] if a.get("name") == config.name), None)
-
-    if not app:
-        app = {"name": config.name}
-        data["apps"].append(app)
-        print(f"+ {config.name} added to apps.json")
-
-    if app.get("version") == release.version:
-        print(f"✗ {config.name} already at {release.version}")
-        return data, False
-
-    old_version = app.get("version", "new")
-    app.update(
-        {
-            "downloadURL": release.url,
-            "version": release.version,
-            "size": release.size,
-            "versionDate": release.date,
-            "versionDescription": release.description,
-        }
-    )
-
-    print(f"✓ {config.name} updated: {old_version} → {release.version}")
-    return data, True
+def build_app(app: dict) -> dict:
+    versions = fetch_versions(app)
+    latest = versions[0]
+    print(f"{app['name']}: {latest['version']} ({len(versions)} versions)")
+    return {k: v for k, v in app.items() if k not in SCRIPT_KEYS} | {
+        "versions": versions,
+        # Legacy top-level fields, for clients that don't read `versions`.
+        "version": latest["version"],
+        "versionDate": latest["date"],
+        "versionDescription": latest["localizedDescription"],
+        "downloadURL": latest["downloadURL"],
+        "size": latest["size"],
+    }
 
 
 def main():
-    apps = [
-        AppConfig("RedditFilter", "level3tjg/RedditFilter", ".ipa"),
-        AppConfig("BTLoader (Kettu Discord mod)", "CloudySn0w/BTLoader", "discord.ipa"),
-    ]
-
-    data = load_apps_json()
-    updated = False
-
-    for config in apps:
-        release = fetch_release(config.repo, config.ipa_pattern)
-        if release:
-            data, changed = update_app(data, config, release)
-            updated = updated or changed
-
-    if updated:
-        save_apps_json(data)
-        print("\nUpdates saved to apps.json")
-    else:
-        print("\nNo updates needed")
-
-    sys.exit(0 if updated else 1)
+    config = tomllib.loads((ROOT / "apps.toml").read_text())
+    source = config["source"] | {"apps": [build_app(a) for a in config["apps"]]}
+    (ROOT / "apps.json").write_text(json.dumps(source, indent=2, ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":
